@@ -37,18 +37,30 @@ public class FlightBlockListener implements Listener {
         this.tracker = tracker;
     }
 
-    @EventHandler
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
     public void onBlockPlace(BlockPlaceEvent event) {
         if (event.isCancelled()) return;
-        if (!FlightBlockItem.isFlightBlock(event.getItemInHand())) return;
+        FlightBlockPos pos = FlightBlockPos.from(event.getBlock().getLocation());
+        if (!FlightBlockItem.isFlightBlock(event.getItemInHand())) {
+            if (manager.isTracked(pos)) {
+                manager.remove(pos);
+                tracker.onRangeToggled();
+            }
+            return;
+        }
         manager.add(FlightBlockPos.from(event.getBlock().getLocation()), false);
     }
 
-    @EventHandler
+    @EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST, ignoreCancelled = true)
     public void onBlockBreak(BlockBreakEvent event) {
         if (event.isCancelled()) return;
         FlightBlockPos pos = FlightBlockPos.from(event.getBlock().getLocation());
         if (!manager.isTracked(pos)) return;
+        if (event.getBlock().getType() != manager.blockMaterial()) {
+            manager.remove(pos);
+            tracker.onRangeToggled();
+            return;
+        }
         event.setDropItems(false);
         Location dropLoc = event.getBlock().getLocation().add(0.5, 0.5, 0.5);
         event.getBlock().getWorld().dropItemNaturally(dropLoc, FlightBlockItem.create(manager.blockMaterial(), 1));

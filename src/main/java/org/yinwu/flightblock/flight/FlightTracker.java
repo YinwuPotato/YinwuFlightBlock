@@ -21,6 +21,8 @@ public class FlightTracker {
     private final FlightBlockManager manager;
     private final Set<UUID> granted = ConcurrentHashMap.newKeySet();
     private volatile ScheduledTask outlineTask;
+    private ScheduledTask checkTask;
+    private ScheduledTask validationTask;
     private volatile boolean shuttingDown;
 
     public FlightTracker(YinwuFlightBlockPlugin plugin, ConfigManager config, FlightBlockManager manager) {
@@ -29,18 +31,28 @@ public class FlightTracker {
         this.manager = manager;
     }
 
-    public void start() {
-        Bukkit.getGlobalRegionScheduler().runAtFixedRate(plugin, task -> {
+    public synchronized void start() {
+        if (shuttingDown) return;
+        cancelTimers();
+        checkTask = Bukkit.getGlobalRegionScheduler().runAtFixedRate(plugin, task -> {
             if (shuttingDown) return;
             for (Player player : Bukkit.getOnlinePlayers()) {
                 player.getScheduler().run(plugin, t -> checkPlayer(player), null);
             }
         }, 1L, config.checkInterval());
 
-        Bukkit.getGlobalRegionScheduler().runAtFixedRate(plugin, task -> {
+        validationTask = Bukkit.getGlobalRegionScheduler().runAtFixedRate(plugin, task -> {
             if (shuttingDown) return;
             manager.validateAll();
         }, 1L, Math.max(20L, config.checkInterval() * 5L));
+        onRangeToggled();
+    }
+
+    private void cancelTimers() {
+        if (checkTask != null) checkTask.cancel();
+        if (validationTask != null) validationTask.cancel();
+        if (outlineTask != null) outlineTask.cancel();
+        checkTask = validationTask = outlineTask = null;
     }
 
     /** 必须在玩家实体线程调用。 */
@@ -48,11 +60,11 @@ public class FlightTracker {
         if (shuttingDown || !player.isOnline()) return;
         GameMode mode = player.getGameMode();
         boolean inRange = false;
-        if (!flightNative(mode)) {
+        if (config.enabled() && !flightNative(mode)) {
             Location loc = player.getLocation();
             UUID world = loc.getWorld().getUID();
             int range = config.range();
-            for (FlightBlockPos pos : manager.snapshot()) {
+            for (FlightBlockPos pos : manager.trackedBlocks()) {
                 if (pos.world().equals(world) && pos.withinCube(loc.getX(), loc.getY(), loc.getZ(), range)) {
                     inRange = true;
                     break;
@@ -61,7 +73,11 @@ public class FlightTracker {
         }
         boolean marked = FlightBlockItem.hasGrant(player);
         if (inRange) {
-            if (!marked) {
+            // 进入范围前已有飞行权限的玩家不属于插件，退出时不能回收。
+            if (marked) {
+                granted.add(player.getUniqueId());
+                if (!player.getAllowFlight()) player.setAllowFlight(true);
+            } else if (!player.getAllowFlight()) {
                 player.setAllowFlight(true);
                 FlightBlockItem.setGrant(player, true);
                 granted.add(player.getUniqueId());
@@ -103,12 +119,9 @@ public class FlightTracker {
         granted.remove(player.getUniqueId());
     }
 
-    public void shutdown() {
+    public synchronized void shutdown() {
         shuttingDown = true;
-        if (outlineTask != null && !outlineTask.isCancelled()) {
-            outlineTask.cancel();
-            outlineTask = null;
-        }
+        cancelTimers();
         for (Player player : Bukkit.getOnlinePlayers()) {
             player.getScheduler().run(plugin, task -> {
                 if (FlightBlockItem.hasGrant(player)) revokeQuietly(player);
@@ -116,8 +129,9 @@ public class FlightTracker {
         }
     }
 
-    public void onRangeToggled() {
-        if (manager.anyShowingRange()) {
+    public synchronized void onRangeToggled() {
+        if (shuttingDown) return;
+        if (config.enabled() && manager.anyShowingRange()) {
             startOutlineIfNeeded();
         } else if (outlineTask != null && !outlineTask.isCancelled()) {
             outlineTask.cancel();
@@ -145,7 +159,10 @@ public class FlightTracker {
                 for (UUID id : granted) {
                     Player player = Bukkit.getPlayer(id);
                     if (player == null || !player.isOnline()) continue;
-                    player.getScheduler().run(plugin, t -> drawCube(player, loc, range), null);
+                    player.getScheduler().run(plugin, t -> {
+                        if (!shuttingDown && player.getWorld() == world && granted.contains(id)
+                                && manager.isShowingRange(pos)) drawCube(player, loc, range);
+                    }, null);
                 }
             });
         }
@@ -153,7 +170,7 @@ public class FlightTracker {
 
     /** 玩家线程调用：一次性画范围轮廓（关闭时给点击玩家）。 */
     public void drawOnce(Player player, Location center) {
-        if (shuttingDown) return;
+        if (shuttingDown || player.getWorld() != center.getWorld()) return;
         drawCube(player, center, config.range());
     }
 

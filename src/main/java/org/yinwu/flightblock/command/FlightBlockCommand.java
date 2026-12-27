@@ -73,11 +73,15 @@ public class FlightBlockCommand implements CommandExecutor, TabCompleter {
                 return;
             }
         }
-        ItemStack item = FlightBlockItem.create(manager.blockMaterial(), amount);
+        int requested = amount;
         target.getScheduler().run(plugin, t -> {
-            if (target.isOnline()) target.getInventory().addItem(item);
+            if (!target.isOnline()) return;
+            ItemStack item = FlightBlockItem.create(manager.blockMaterial(), requested);
+            int remaining = target.getInventory().addItem(item).values().stream()
+                .mapToInt(ItemStack::getAmount).sum();
+            sendTo(sender, config.msg("give-success", target.getName(), requested - remaining));
+            if (remaining > 0) sendTo(sender, "§e背包空间不足，还有 " + remaining + " 个方块未发放。");
         }, null);
-        sender.sendMessage(config.msg("give-success", target.getName(), amount));
     }
 
     private void handleList(CommandSender sender) {
@@ -127,23 +131,24 @@ public class FlightBlockCommand implements CommandExecutor, TabCompleter {
         FlightBlockPos pos = new FlightBlockPos(world.getUID(), x, y, z);
         Location loc = new Location(world, x, y, z);
         Bukkit.getRegionScheduler().run(plugin, loc, task -> {
+            if (!manager.isTracked(pos)) {
+                sendTo(sender, config.msg("block-not-found"));
+                return;
+            }
+            // 普通同材质方块不属于插件；已登记位置发生替换时只清理旧记录。
             if (loc.getBlock().getType() == manager.blockMaterial()) {
                 loc.getBlock().setType(Material.AIR);
             }
-            if (manager.isTracked(pos)) {
-                manager.remove(pos);
-                tracker.onRangeToggled();
-                sendTo(sender, config.msg("removed", x + "," + y + "," + z));
-            } else {
-                sendTo(sender, config.msg("block-not-found"));
-            }
+            manager.remove(pos);
+            tracker.onRangeToggled();
+            sendTo(sender, config.msg("removed", x + "," + y + "," + z));
         });
     }
 
     private void handleReload(CommandSender sender) {
         config.reload();
         manager.reload();
-        tracker.onRangeToggled();
+        tracker.start();
         plugin.refreshRecipe();
         sender.sendMessage(config.msg("reloaded"));
     }

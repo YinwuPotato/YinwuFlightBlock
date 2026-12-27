@@ -26,6 +26,10 @@ public class FlightBlockManager {
     private final Set<FlightBlockPos> blocks = ConcurrentHashMap.newKeySet();
     private final Map<FlightBlockPos, Boolean> showRange = new ConcurrentHashMap<>();
     private volatile Material blockMaterial;
+    private final Set<FlightBlockPos> tracked = java.util.Collections.unmodifiableSet(blocks);
+    private final java.util.concurrent.atomic.AtomicBoolean queued = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicBoolean dirty = new java.util.concurrent.atomic.AtomicBoolean();
+    private volatile boolean loaded;
 
     public FlightBlockManager(YinwuFlightBlockPlugin plugin, ConfigManager config) {
         this.plugin = plugin;
@@ -35,7 +39,18 @@ public class FlightBlockManager {
 
     public void load() {
         File file = file();
-        YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
+        YamlConfiguration yaml = new YamlConfiguration();
+        try {
+            if (file.exists()) yaml.load(file);
+            if (yaml.contains("blocks") && (!yaml.isList("blocks")
+                    || yaml.getMapList("blocks").size() != yaml.getList("blocks").size())) {
+                plugin.getLogger().severe("flightblocks.yml 的 blocks 格式无效，已停止加载并保护原文件。");
+                return;
+            }
+        } catch (IOException | org.bukkit.configuration.InvalidConfigurationException ex) {
+            plugin.getLogger().log(Level.SEVERE, "读取 flightblocks.yml 失败，已停止加载并保护原文件。", ex);
+            return;
+        }
         for (Map<?, ?> entry : yaml.getMapList("blocks")) {
             try {
                 UUID world = UUID.fromString(String.valueOf(entry.get("world")));
@@ -47,13 +62,34 @@ public class FlightBlockManager {
                 blocks.add(pos);
                 if (range) showRange.put(pos, true);
             } catch (Exception e) {
-                plugin.getLogger().warning("跳过无效的飞行方块记录: " + entry);
+                plugin.getLogger().severe("飞行方块记录无效，已停止加载并保护原文件: " + entry);
+                return;
             }
         }
+        loaded = true;
         plugin.getLogger().info("已加载 " + blocks.size() + " 个飞行方块");
     }
 
-    public void save() {
+    // 多个区域可同时变动方块，合并待写任务。停服同步保存与后台写互斥。
+    private void requestSave() {
+        dirty.set(true);
+        if (!loaded || !queued.compareAndSet(false, true)) return;
+        plugin.scheduler().async(() -> {
+            try {
+                while (dirty.getAndSet(false)) save();
+            } finally {
+                queued.set(false);
+                if (dirty.get()) requestSave();
+            }
+        });
+    }
+
+    public boolean isLoaded() {
+        return loaded;
+    }
+
+    public synchronized void save() {
+        if (!loaded) return;
         File file = file();
         YamlConfiguration yaml = new YamlConfiguration();
         List<Map<String, Object>> list = new ArrayList<>();
@@ -68,7 +104,14 @@ public class FlightBlockManager {
         }
         yaml.set("blocks", list);
         try {
-            yaml.save(file);
+            var temp = file.toPath().resolveSibling(file.getName() + ".tmp");
+            yaml.save(temp.toFile());
+            try {
+                java.nio.file.Files.move(temp, file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException ex) {
+                java.nio.file.Files.move(temp, file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
             plugin.getLogger().log(Level.WARNING, "保存飞行方块数据失败", e);
         }
@@ -81,23 +124,28 @@ public class FlightBlockManager {
     public void add(FlightBlockPos pos, boolean range) {
         blocks.add(pos);
         if (range) showRange.put(pos, true);
-        save();
+        requestSave();
     }
 
     public void remove(FlightBlockPos pos) {
         blocks.remove(pos);
         showRange.remove(pos);
-        save();
+        requestSave();
     }
 
     public void setShowRange(FlightBlockPos pos, boolean on) {
+        if (!blocks.contains(pos)) return;
         if (on) {
-            blocks.add(pos);
             showRange.put(pos, true);
         } else {
             showRange.remove(pos);
         }
-        save();
+        requestSave();
+    }
+
+    /** 高频扫描只读并发视图，避免每名玩家每轮复制整个集合。 */
+    Set<FlightBlockPos> trackedBlocks() {
+        return tracked;
     }
 
     public Set<FlightBlockPos> snapshot() {

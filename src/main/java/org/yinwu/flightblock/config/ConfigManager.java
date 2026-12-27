@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentMap;
 public class ConfigManager {
 
     private final YinwuFlightBlockPlugin plugin;
-    private final ConcurrentMap<String, Object> cache = new ConcurrentHashMap<>();
+    private volatile ConcurrentMap<String, Object> cache = new ConcurrentHashMap<>();
     private volatile FileConfiguration config;
 
     public ConfigManager(YinwuFlightBlockPlugin plugin) {
@@ -24,7 +24,7 @@ public class ConfigManager {
     public void reload() {
         plugin.reloadConfig();
         this.config = plugin.getConfig();
-        cache.clear();
+        ConcurrentMap<String, Object> cache = new ConcurrentHashMap<>();
         cache.put("enabled", config.getBoolean("enabled", true));
         cache.put("block-material", parseMaterial());
         cache.put("range", config.getInt("range", 32));
@@ -35,6 +35,7 @@ public class ConfigManager {
         cache.put("outline-particle-size", (float) Math.max(0.1, config.getDouble("outline-particle-size", 1.5)));
         cache.put("outline-particle-color", parseColor());
         cache.put("recipe-enabled", config.getBoolean("recipe-enabled", true));
+        this.cache = cache;
     }
 
     private Material parseMaterial() {
@@ -50,7 +51,11 @@ public class ConfigManager {
     private Particle parseParticle() {
         String name = config.getString("outline-particle", "DUST");
         try {
-            return Particle.valueOf(name.toUpperCase());
+            Particle particle = Particle.valueOf(name.toUpperCase(java.util.Locale.ROOT));
+            if (particle != Particle.DUST && particle.getDataType() != Void.class) {
+                throw new IllegalArgumentException("粒子需要额外参数");
+            }
+            return particle;
         } catch (IllegalArgumentException e) {
             plugin.getLogger().warning("无效的 outline-particle: " + name + "，回退到 DUST");
             return Particle.DUST;

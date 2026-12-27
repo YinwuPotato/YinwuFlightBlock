@@ -35,6 +35,7 @@ public class YinwuFlightBlockPlugin extends YinwuPlugin {
         FlightBlockItem.init(this);
         manager = new FlightBlockManager(this, config);
         manager.load();
+        if (!manager.isLoaded()) return;
         tracker = new FlightTracker(this, config, manager);
         tracker.start();
         getServer().getPluginManager().registerEvents(new FlightBlockListener(this, config, manager, tracker), this);
@@ -49,15 +50,18 @@ public class YinwuFlightBlockPlugin extends YinwuPlugin {
 
     @Override
     public void disable() {
-        if (tracker != null) tracker.shutdown();
-        if (manager != null) manager.save();
+        try {
+            if (tracker != null) tracker.shutdown();
+        } finally {
+            if (manager != null) manager.save();
+        }
     }
 
     /** reload 时移除旧配方并按新配置重新注册。 */
     public void refreshRecipe() {
         Bukkit.getGlobalRegionScheduler().run(this, task -> {
             Bukkit.removeRecipe(RECIPE_KEY);
-            if (config.recipeEnabled()) registerRecipe();
+            if (config.enabled() && config.recipeEnabled()) registerRecipe();
         });
     }
 
