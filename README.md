@@ -1,8 +1,16 @@
-# YinwuFlightBlock 飞行方块
+# YinwuFlightBlock · 飞行方块
 
-Folia 兼容的飞行方块插件（移植自 NeoForge mod [BBL-Flight-Blocks](https://github.com/benbenlaw/BBL-Flight-Blocks)）。
+**v1.0.0** · [下载最新版](https://github.com/YinwuPotato/YinwuFlightBlock/releases/latest) · Java 21 · Paper / Folia · [LGPL-3.0](LICENSE)
 
-放置飞行方块后，方块周围 **range**（默认 32）格内的**非创造/非旁观**玩家自动获得飞行能力；走出范围自动收回。只回收本插件启用的飞行。
+放置飞行方块后，生存和冒险模式的玩家进入范围即可飞行，离开后自动收回。默认范围是以方块为中心、每轴向外延伸 32 格的立方体。
+
+移植自 NeoForge 模组 [BBL-Flight-Blocks](https://github.com/benbenlaw/BBL-Flight-Blocks)。
+
+## 安装与使用
+
+将 `YinwuFlightBlock-1.0.0.jar` 放入服务器的 `plugins/` 目录，然后重启服务器。发布包内含 [YinwuPluginLib 1.0.3](https://github.com/YinwuPotato/YinwuPluginLib)，无需单独安装共享库。
+
+管理员可执行 `/fb give <玩家> [数量]` 发放方块。玩家也可按下列配方合成方块，放置后右键可切换范围显示。[默认配置](src/main/resources/config.yml)。
 
 ## 功能
 
@@ -39,37 +47,31 @@ Folia 兼容的飞行方块插件（移植自 NeoForge mod [BBL-Flight-Blocks](h
 | `recipe-enabled` | `true` | 是否注册合成配方 |
 | `messages.*` | 中文 | 聊天消息 |
 
-## 依赖
-
-- **[YinwuPluginLib](https://github.com/YinwuPotato/YinwuPluginLib)**（**构建期**前置 —— 构建产物已把该库 shade 进 jar，服务器上**不需要**单独安装它）
-- **Paper API 1.21+**（provided）
-- **Folia**（兼容区域线程调度）
-
 ## 已知限制
 
 - **飞行能力是单一布尔**：若另一插件也 `setAllowFlight(true)`，本插件回收时会一并关闭（参考 mod 有同样限制）。
 - **插件 jar 被永久删除后重启**：当时带飞行标记的玩家会保留飞行（标记存在玩家 NBT 上无人回收）。插件在卸载/热重载时会尽力即时回收；万一被永久删除，重装一次插件触发自愈即可。
 
-## 构建
+## 从源码构建
+
+使用 JDK 21 和 Maven 3.9，按 Paper API 1.21.8 编译。仓库内的 [父 POM](parent/pom.xml) 管理编译和打包配置。
+
+首次构建，请先将 [YinwuPluginLib 1.0.3](https://github.com/YinwuPotato/YinwuPluginLib) 和它的父 POM 安装到本地 Maven 仓库。已有对应版本时可直接执行第二组命令。
 
 ```bash
+git clone https://github.com/YinwuPotato/YinwuPluginLib.git
+cd YinwuPluginLib
+mvn -N -f parent/pom.xml install
+mvn clean install
+cd ..
+
+git clone https://github.com/YinwuPotato/YinwuFlightBlock.git
+cd YinwuFlightBlock
 mvn clean package
 ```
 
-产物：`target/YinwuFlightBlock-1.0.0.jar`
+生成的文件为 `target/YinwuFlightBlock-1.0.0.jar`。请使用完整 JAR，`original-` 开头的文件不包含运行库。
 
-> **前置步骤（首次构建必需）**：本插件依赖共享库 `YinwuPluginLib`，而它不在 Maven 中央仓库。
-> 首次构建前先克隆并安装一次：
->
-> ```bash
-> git clone https://github.com/YinwuPotato/YinwuPluginLib.git
-> cd YinwuPluginLib && mvn clean install
-> ```
->
-> 父 POM（`net.yinwu:YinwuPlugins:1.0.1`）已随仓库提供在 `parent/pom.xml`，无需额外操作。
+## 许可证
 
----
-
-## License | 许可证
-
-LGPL-3.0 —— 见 [LICENSE](LICENSE)。
+本项目采用 [GNU LGPL v3](LICENSE)。配套的 GNU GPL v3 全文见 [COPYING](COPYING)。
